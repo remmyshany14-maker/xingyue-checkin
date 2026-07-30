@@ -91,6 +91,10 @@ def parse_state(res):
     if not isinstance(res, dict):
         return "异常", "响应异常"
 
+    # Token失效
+    if res.get("error") == "Unauthorized":
+        return "Token失效", "请重新获取Token"
+
     if "error" in res:
         return "异常", res["error"]
 
@@ -153,6 +157,9 @@ def build_email(results):
     ok = sum(1 for r in results if r["state"] == "已签到")
     fail = sum(1 for r in results if r["state"] == "未签到")
     err = sum(1 for r in results if r["state"] == "异常")
+    token_error = sum(
+        1 for r in results if r["state"] == "Token失效"
+    )
 
     status = "全部成功" if ok == len(results) else "部分失败"
 
@@ -163,7 +170,15 @@ def build_email(results):
 
     <h1>🚀 {SITE_NAME}签到报告</h1>
     <h2>状态：{status}</h2>
-    <p>{datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
+    <p>
+    已签到：{ok}
+    ｜
+    未签到：{fail}
+    ｜
+    Token失效：{token_error}
+    ｜
+    异常：{err}
+    </p>
 
     <h3>📌 汇总</h3>
     <p>已签到：{ok} ｜ 未签到：{fail} ｜ 异常：{err}</p>
@@ -215,8 +230,13 @@ def run():
 
     if all(r["state"] == "已签到" for r in results):
         title = f"{SITE_NAME}｜全部账号签到成功"
+
+    elif any(r["state"] == "Token失效" for r in results):
+        title = f"{SITE_NAME}｜Token失效提醒"
+
     elif any(r["state"] == "异常" for r in results):
         title = f"{SITE_NAME}｜签到异常"
+
     else:
         title = f"{SITE_NAME}｜部分账号未签到"
 
