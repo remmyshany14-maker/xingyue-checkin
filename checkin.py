@@ -35,17 +35,48 @@ def parse_token_info(token):
     try:
         part = token.split(".")[1]
         part += "=" * (-len(part) % 4)
-        obj = json.loads(base64.urlsafe_b64decode(part).decode())
+
+        obj = json.loads(
+            base64.urlsafe_b64decode(part).decode()
+        )
+
+        exp = obj.get("exp")
+
+        expire_time = None
+
+        if exp:
+            expire_time = datetime.fromtimestamp(exp)
+
         return {
             "uid": obj.get("uid"),
-            "name": obj.get("nickname") or f"UID-{obj.get('uid')}"
+            "name": obj.get("nickname") or f"UID-{obj.get('uid')}",
+            "expire_time": expire_time
         }
+
     except Exception:
         return {
             "uid": None,
-            "name": token[:8]
+            "name": token[:8],
+            "expire_time": None
         }
 
+def check_token_expire(info):
+    expire_time = info.get("expire_time")
+
+    if not expire_time:
+        return None
+
+    now = datetime.now()
+
+    days = (expire_time - now).days
+
+    if days < 0:
+        return f"{info['name']} Token 已过期"
+
+    if days <= 7:
+        return f"{info['name']} Token 将在 {days} 天后过期"
+
+    return None
 # ======================
 # HTTP请求（带重试）
 # ======================
@@ -153,7 +184,8 @@ def send_email(title, html):
 # 邮件内容
 # ======================
 
-def build_email(results):
+def build_email(results, token_warnings=None):
+
     ok = sum(1 for r in results if r["state"] == "已签到")
     fail = sum(1 for r in results if r["state"] == "未签到")
     err = sum(1 for r in results if r["state"] == "异常")
@@ -163,34 +195,60 @@ def build_email(results):
 
     status = "全部成功" if ok == len(results) else "部分失败"
 
+
     html = f"""
     <html>
     <body style="font-family:Arial;background:#f6f6f6;padding:20px">
+
     <div style="background:white;padding:20px;border-radius:10px">
 
     <h1>🚀 {SITE_NAME}签到报告</h1>
+
     <h2>状态：{status}</h2>
-    <p>
-    已签到：{ok}
-    ｜
-    未签到：{fail}
-    ｜
-    Token失效：{token_error}
-    ｜
-    异常：{err}
-    </p>
+
+    <p>{datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
+
 
     <h3>📌 汇总</h3>
-    <p>已签到：{ok} ｜ 未签到：{fail} ｜ 异常：{err}</p>
+
+    <p>
+    已签到：{ok}
+    ｜未签到：{fail}
+    ｜Token失效：{token_error}
+    ｜异常：{err}
+    </p>
+
 
     <h3>📌 账号状态</h3>
+
     <ul>
     """
 
     for r in results:
         html += f"<li><b>{r['name']}</b> → {r['state']}</li>"
 
-    html += "</ul></div></body></html>"
+
+    html += "</ul>"
+
+
+    if token_warnings:
+
+        html += """
+        <h3>⚠️ Token提醒</h3>
+        <ul>
+        """
+
+        for w in token_warnings:
+            html += f"<li>{w}</li>"
+
+        html += "</ul>"
+
+
+    html += """
+    </div>
+    </body>
+    </html>
+    """
 
     return html
 
@@ -203,17 +261,26 @@ def run():
 
     results = []
     checked_today = set()
+    token_warnings = []
 
     for token in TOKENS:
 
         info = parse_token_info(token)
 
+        # Token有效期检测
+        warning = check_token_expire(info)
+
+        if warning:
+            token_warnings.append(warning)
+
+        # 防重复
         if info["uid"] and info["uid"] in checked_today:
             print(f"[SKIP] {info['name']}")
             continue
 
         checked_today.add(info["uid"])
 
+        # retry签到
         res, state, reason = retry_checkin(token)
 
         print("RAW RESPONSE:", res)
@@ -228,6 +295,8 @@ def run():
 
         time.sleep(random.uniform(1.5, 3.5))
 
+
+    # 邮件标题
     if all(r["state"] == "已签到" for r in results):
         title = f"{SITE_NAME}｜全部账号签到成功"
 
@@ -240,7 +309,9 @@ def run():
     else:
         title = f"{SITE_NAME}｜部分账号未签到"
 
-    html = build_email(results)
+
+    html = build_email(results, token_warnings)
+
     send_email(title, html)
 
     print("DONE")
