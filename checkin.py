@@ -101,9 +101,9 @@ def log_response_summary(res):
         if value is None or isinstance(value, (int, float, bool)):
             summary[key] = value
         elif isinstance(value, str):
-            safe_value = re.sub(r"(?i)(bearer\\s+)\\S+", r"\\1[REDACTED]", value)
+            safe_value = re.sub(r"(?i)(bearer\s+)\S+", r"\1[REDACTED]", value)
             safe_value = re.sub(
-                r"\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
+                r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
                 "[REDACTED_JWT]",
                 safe_value
             )
