@@ -86,8 +86,14 @@ def log_response_summary(res):
         print(f"[RESPONSE] unexpected_type={type(res).__name__}")
         return
 
-    summary = {}
-    for key in ("_http_status", "http_status", "code", "status", "error"):
+    # 只记录白名单字段；不打印 data、token、用户资料或完整响应。
+    summary = {"response_keys": sorted(str(k)[:40] for k in res.keys())}
+    safe_fields = (
+        "_http_status", "http_status", "code", "status", "error",
+        "message", "msg", "detail", "description", "reason",
+        "request_id", "requestId", "trace_id", "traceId"
+    )
+    for key in safe_fields:
         if key not in res:
             continue
 
@@ -95,22 +101,17 @@ def log_response_summary(res):
         if value is None or isinstance(value, (int, float, bool)):
             summary[key] = value
         elif isinstance(value, str):
+            safe_value = re.sub(r"(?i)(bearer\\s+)\\S+", r"\\1[REDACTED]", value)
             safe_value = re.sub(
-                r"(?i)(bearer\s+)\S+",
-                r"\1[REDACTED]",
-                value
-            )
-            safe_value = re.sub(
-                r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+                r"\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
                 "[REDACTED_JWT]",
                 safe_value
             )
-            summary[key] = safe_value[:80]
+            summary[key] = safe_value[:120]
         else:
             summary[key] = f"<{type(value).__name__}>"
 
     print("[RESPONSE SUMMARY]", summary)
-
 
 # ======================
 # HTTP请求（带重试）
@@ -134,9 +135,16 @@ def request_post(url, token, data=None, retry=3):
             )
 
             # 只记录 HTTP 元信息，不记录 Authorization 或 Token。
+            request_id = (
+                r.headers.get("X-Request-ID")
+                or r.headers.get("X-Trace-ID")
+                or r.headers.get("Trace-ID")
+                or "not_provided"
+            )
             print(
                 f"[HTTP] status={r.status_code} "
-                f"content_type={r.headers.get('Content-Type', 'unknown')}"
+                f"content_type={r.headers.get('Content-Type', 'unknown')} "
+                f"request_id={str(request_id)[:80]}"
             )
 
             try:
@@ -211,18 +219,27 @@ def parse_state(res):
 
 def retry_checkin(token, max_retry=3):
     last_error = None
+    last_res = None
 
     for i in range(max_retry):
         res = checkin(token)
+        last_res = res
         state, reason = parse_state(res)
 
         if state in ["已签到", "未签到"]:
             return res, state, reason
 
         last_error = reason
-        time.sleep(2 + i)
 
-    return {"code": -1, "error": str(last_error)}, "异常", last_error
+        # HTTP 已成功且服务端返回业务错误时，保留原响应并停止重复请求。
+        # 网络异常仍可按原策略重试。
+        if isinstance(res, dict) and "_http_status" in res and "error" in res:
+            return res, "异常", reason
+
+        if i < max_retry - 1:
+            time.sleep(2 + i)
+
+    return last_res or {"code": -1, "error": str(last_error)}, "异常", last_error
 
 # ======================
 # 邮件发送
@@ -333,7 +350,8 @@ def run():
     checked_today = set()
     token_warnings = []
 
-    for token in TOKENS:
+    for account_index, token in enumerate(TOKENS, start=1):
+        print(f"[ACCOUNT] index={account_index}")
 
         info = parse_token_info(token)
 
