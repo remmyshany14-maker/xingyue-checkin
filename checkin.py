@@ -97,8 +97,38 @@ def request_post(url, token, data=None, retry=3):
                 json=data or {},
                 timeout=10
             )
-            return r.json()
-        except Exception as e:
+
+            # 只记录 HTTP 元信息，不记录 Authorization 或 Token。
+            print(
+                f"[HTTP] status={r.status_code} "
+                f"content_type={r.headers.get('Content-Type', 'unknown')}"
+            )
+
+            try:
+                payload = r.json()
+            except ValueError:
+                return {
+                    "code": -1,
+                    "error": "non_json_response",
+                    "http_status": r.status_code
+                }
+
+            if isinstance(payload, dict):
+                payload["_http_status"] = r.status_code
+                return payload
+
+            return {
+                "code": -1,
+                "error": "unexpected_response_type",
+                "http_status": r.status_code
+            }
+
+        except requests.exceptions.ProxyError:
+            print("[NETWORK] ProxyError (proxy details redacted)")
+            time.sleep(2 ** i + random.uniform(0.5, 1.5))
+        except requests.exceptions.RequestException as e:
+            # 不输出异常原文，避免意外泄露代理地址或认证信息。
+            print(f"[NETWORK] {type(e).__name__}")
             time.sleep(2 ** i + random.uniform(0.5, 1.5))
 
     return {"code": -1, "error": "network_failed"}
@@ -257,7 +287,11 @@ def build_email(results, token_warnings=None):
 # ======================
 
 def run():
-    print("===== START 3.0 =====")
+    print("===== START 3.1 =====")
+
+    if not TOKENS:
+        print("[FATAL] SECRET_TOKENS is empty; no accounts were checked.")
+        raise SystemExit(1)
 
     results = []
     checked_today = set()
@@ -314,7 +348,12 @@ def run():
 
     send_email(title, html)
 
-    print("DONE")
+    failed = [r for r in results if r["state"] != "已签到"]
+    if failed:
+        print(f"[FAILED] {len(failed)} account(s) did not confirm check-in.")
+        raise SystemExit(1)
+
+    print("DONE: all accounts confirmed checked in.")
 
 if __name__ == "__main__":
     run()
