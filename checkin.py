@@ -127,8 +127,7 @@ def request_post(url, token, data=None, retry=3):
                     "Bundle": "web",
                     "Device": "web",
                     "Platform": "web",
-                    "Version": "5.2.0",
-                    "X-Client-Version": "1.0.0"
+                    "X-Client-Version": "1.0.5"
                 },
                 json=data or {},
                 timeout=10
