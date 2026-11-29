@@ -194,7 +194,12 @@ def parse_state(res):
     if not isinstance(res, dict):
         return "异常", "响应异常"
 
-    # Token失效
+    # 已签到：历史运行中业务码 5150 对应“今日已签到”。
+    # 新版接口可能将该业务码放在 error 字段，而非 code 字段。
+    if res.get("error") == 5150 or str(res.get("error", "")) == "5150":
+        return "已签到", None
+
+    # Token失效 / 身份验证失败
     if res.get("error") == "Unauthorized":
         return "Token失效", "请重新获取Token"
 
