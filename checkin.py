@@ -56,7 +56,7 @@ def parse_token_info(token):
     except Exception:
         return {
             "uid": None,
-            "name": token[:8],
+            "name": "无法解析的账号",
             "expire_time": None
         }
 
@@ -77,6 +77,41 @@ def check_token_expire(info):
         return f"{info['name']} Token 将在 {days} 天后过期"
 
     return None
+# ======================
+# 安全日志：只输出诊断所需字段，不输出完整响应
+# ======================
+
+def log_response_summary(res):
+    if not isinstance(res, dict):
+        print(f"[RESPONSE] unexpected_type={type(res).__name__}")
+        return
+
+    summary = {}
+    for key in ("_http_status", "http_status", "code", "status", "error"):
+        if key not in res:
+            continue
+
+        value = res[key]
+        if value is None or isinstance(value, (int, float, bool)):
+            summary[key] = value
+        elif isinstance(value, str):
+            safe_value = re.sub(
+                r"(?i)(bearer\\s+)\\S+",
+                r"\\1[REDACTED]",
+                value
+            )
+            safe_value = re.sub(
+                r"\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b",
+                "[REDACTED_JWT]",
+                safe_value
+            )
+            summary[key] = safe_value[:80]
+        else:
+            summary[key] = f"<{type(value).__name__}>"
+
+    print("[RESPONSE SUMMARY]", summary)
+
+
 # ======================
 # HTTP请求（带重试）
 # ======================
@@ -208,7 +243,8 @@ def send_email(title, html):
         print("[EMAIL] sent")
 
     except Exception as e:
-        print("[EMAIL ERROR]", repr(e))
+        # 异常原文可能包含服务器返回的敏感信息，只记录异常类型。
+        print(f"[EMAIL ERROR] {type(e).__name__}")
 
 # ======================
 # 邮件内容
@@ -317,7 +353,7 @@ def run():
         # retry签到
         res, state, reason = retry_checkin(token)
 
-        print("RAW RESPONSE:", res)
+        log_response_summary(res)
         print("STATE:", state)
         print("REASON:", reason)
 
