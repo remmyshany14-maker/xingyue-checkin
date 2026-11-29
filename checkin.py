@@ -355,7 +355,6 @@ def run():
 
         log_response_summary(res)
         print("STATE:", state)
-        print("REASON:", reason)
 
         results.append({
             "name": info["name"],
