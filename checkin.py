@@ -56,7 +56,7 @@ def parse_token_info(token):
     except Exception:
         return {
             "uid": None,
-            "name": token[:8],
+            "name": "无法解析的账号",
             "expire_time": None
         }
 
@@ -78,6 +78,42 @@ def check_token_expire(info):
 
     return None
 # ======================
+# 安全日志：只输出诊断所需字段，不输出完整响应
+# ======================
+
+def log_response_summary(res):
+    if not isinstance(res, dict):
+        print(f"[RESPONSE] unexpected_type={type(res).__name__}")
+        return
+
+    # 只记录白名单字段；不打印 data、token、用户资料或完整响应。
+    summary = {"response_keys": sorted(str(k)[:40] for k in res.keys())}
+    safe_fields = (
+        "_http_status", "http_status", "code", "status", "error",
+        "message", "msg", "detail", "description", "reason",
+        "request_id", "requestId", "trace_id", "traceId"
+    )
+    for key in safe_fields:
+        if key not in res:
+            continue
+
+        value = res[key]
+        if value is None or isinstance(value, (int, float, bool)):
+            summary[key] = value
+        elif isinstance(value, str):
+            safe_value = re.sub(r"(?i)(bearer\s+)\S+", r"\1[REDACTED]", value)
+            safe_value = re.sub(
+                r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+                "[REDACTED_JWT]",
+                safe_value
+            )
+            summary[key] = safe_value[:120]
+        else:
+            summary[key] = f"<{type(value).__name__}>"
+
+    print("[RESPONSE SUMMARY]", summary)
+
+# ======================
 # HTTP请求（带重试）
 # ======================
 
@@ -91,14 +127,50 @@ def request_post(url, token, data=None, retry=3):
                     "Bundle": "web",
                     "Device": "web",
                     "Platform": "web",
-                    "Version": "5.2.0",
-                    "X-Client-Version": "1.0.0"
+                    "X-Client-Version": "1.0.5"
                 },
                 json=data or {},
                 timeout=10
             )
-            return r.json()
-        except Exception as e:
+
+            # 只记录 HTTP 元信息，不记录 Authorization 或 Token。
+            request_id = (
+                r.headers.get("X-Request-ID")
+                or r.headers.get("X-Trace-ID")
+                or r.headers.get("Trace-ID")
+                or "not_provided"
+            )
+            print(
+                f"[HTTP] status={r.status_code} "
+                f"content_type={r.headers.get('Content-Type', 'unknown')} "
+                f"request_id={str(request_id)[:80]}"
+            )
+
+            try:
+                payload = r.json()
+            except ValueError:
+                return {
+                    "code": -1,
+                    "error": "non_json_response",
+                    "http_status": r.status_code
+                }
+
+            if isinstance(payload, dict):
+                payload["_http_status"] = r.status_code
+                return payload
+
+            return {
+                "code": -1,
+                "error": "unexpected_response_type",
+                "http_status": r.status_code
+            }
+
+        except requests.exceptions.ProxyError:
+            print("[NETWORK] ProxyError (proxy details redacted)")
+            time.sleep(2 ** i + random.uniform(0.5, 1.5))
+        except requests.exceptions.RequestException as e:
+            # 不输出异常原文，避免意外泄露代理地址或认证信息。
+            print(f"[NETWORK] {type(e).__name__}")
             time.sleep(2 ** i + random.uniform(0.5, 1.5))
 
     return {"code": -1, "error": "network_failed"}
@@ -122,7 +194,12 @@ def parse_state(res):
     if not isinstance(res, dict):
         return "异常", "响应异常"
 
-    # Token失效
+    # 已签到：历史运行中业务码 5150 对应“今日已签到”。
+    # 新版接口可能将该业务码放在 error 字段，而非 code 字段。
+    if res.get("error") == 5150 or str(res.get("error", "")) == "5150":
+        return "已签到", None
+
+    # Token失效 / 身份验证失败
     if res.get("error") == "Unauthorized":
         return "Token失效", "请重新获取Token"
 
@@ -146,18 +223,27 @@ def parse_state(res):
 
 def retry_checkin(token, max_retry=3):
     last_error = None
+    last_res = None
 
     for i in range(max_retry):
         res = checkin(token)
+        last_res = res
         state, reason = parse_state(res)
 
         if state in ["已签到", "未签到"]:
             return res, state, reason
 
         last_error = reason
-        time.sleep(2 + i)
 
-    return {"code": -1, "error": str(last_error)}, "异常", last_error
+        # HTTP 已成功且服务端返回业务错误时，保留原响应并停止重复请求。
+        # 网络异常仍可按原策略重试。
+        if isinstance(res, dict) and "_http_status" in res and "error" in res:
+            return res, "异常", reason
+
+        if i < max_retry - 1:
+            time.sleep(2 + i)
+
+    return last_res or {"code": -1, "error": str(last_error)}, "异常", last_error
 
 # ======================
 # 邮件发送
@@ -178,7 +264,8 @@ def send_email(title, html):
         print("[EMAIL] sent")
 
     except Exception as e:
-        print("[EMAIL ERROR]", repr(e))
+        # 异常原文可能包含服务器返回的敏感信息，只记录异常类型。
+        print(f"[EMAIL ERROR] {type(e).__name__}")
 
 # ======================
 # 邮件内容
@@ -257,13 +344,18 @@ def build_email(results, token_warnings=None):
 # ======================
 
 def run():
-    print("===== START 3.0 =====")
+    print("===== START 3.1 =====")
+
+    if not TOKENS:
+        print("[FATAL] SECRET_TOKENS is empty; no accounts were checked.")
+        raise SystemExit(1)
 
     results = []
     checked_today = set()
     token_warnings = []
 
-    for token in TOKENS:
+    for account_index, token in enumerate(TOKENS, start=1):
+        print(f"[ACCOUNT] index={account_index}")
 
         info = parse_token_info(token)
 
@@ -283,9 +375,8 @@ def run():
         # retry签到
         res, state, reason = retry_checkin(token)
 
-        print("RAW RESPONSE:", res)
+        log_response_summary(res)
         print("STATE:", state)
-        print("REASON:", reason)
 
         results.append({
             "name": info["name"],
@@ -314,7 +405,12 @@ def run():
 
     send_email(title, html)
 
-    print("DONE")
+    failed = [r for r in results if r["state"] != "已签到"]
+    if failed:
+        print(f"[FAILED] {len(failed)} account(s) did not confirm check-in.")
+        raise SystemExit(1)
+
+    print("DONE: all accounts confirmed checked in.")
 
 if __name__ == "__main__":
     run()
