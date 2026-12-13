@@ -6,6 +6,9 @@ on:
       - feature/auto-token-refresh
     paths:
       - "auth.py"
+      - "checkin.py"
+      - "update_github_secret.py"
+      - ".github/workflows/checkin.yml"
       - "tests/**"
       - "requirements.txt"
       - ".github/workflows/test-auth.yml"
