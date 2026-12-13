@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import checkin
+import refresh_account_2
 
 
 class TargetedRefreshTests(unittest.TestCase):
@@ -50,6 +51,24 @@ class TargetedRefreshTests(unittest.TestCase):
         self.assertIn("GitHub Secret 更新失败", note)
         self.assertIn("HTTP 403", note)
         update_secret.assert_called_once()
+
+    @patch("refresh_account_2.checkin.TOKENS", ["first-token-unchanged", "old-second-token"])
+    @patch(
+        "refresh_account_2.checkin.refresh_target_account",
+        return_value=(
+            "new-second-token",
+            {"error": 5150, "_http_status": 200},
+            "GitHub Secret 更新失败；旧 Secret 保持不变。写入失败（HTTP 403）。",
+        ),
+    )
+    def test_refresh_workflow_exits_nonzero_when_secret_update_fails(
+        self, refresh
+    ):
+        with self.assertRaises(SystemExit) as raised:
+            refresh_account_2.main()
+
+        self.assertEqual(raised.exception.code, 1)
+        refresh.assert_called_once()
 
     @patch("checkin.update_repository_secret")
     @patch("checkin.checkin", return_value={"error": 401, "_http_status": 200})
