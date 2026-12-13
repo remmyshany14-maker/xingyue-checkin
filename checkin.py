@@ -220,7 +220,7 @@ def parse_state(res):
         return "已签到", None
 
     auth_errors = (401, 403, "401", "403", "Unauthorized", "unauthorized")
-    if error in auth_errors or code in auth_errors or http_status in (401, 403):
+    if str(error) in auth_errors or str(code) in auth_errors or http_status in (401, 403):
         return "Token失效", "认证失败（401/403），请重新获取Token并更新 GitHub Secret"
 
     if "error" in res:
