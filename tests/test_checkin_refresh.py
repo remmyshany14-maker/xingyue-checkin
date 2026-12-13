@@ -63,6 +63,21 @@ class TargetedRefreshTests(unittest.TestCase):
         self.assertIsNone(result[0])
         login.assert_not_called()
 
+    @patch("checkin.checkin", return_value={"_http_status": 200, "error": 401})
+    def test_retry_preserves_token_invalid_state_for_http_200_business_401(self, checkin_call):
+        response, state, reason = checkin.retry_checkin("expired-token")
+
+        self.assertEqual(response, {"_http_status": 200, "error": 401})
+        self.assertEqual(state, "Token失效")
+        self.assertIn("认证失败", reason)
+        checkin_call.assert_called_once_with("expired-token")
+
+    def test_parse_state_classifies_http_200_business_401_as_token_invalid(self):
+        state, reason = checkin.parse_state({"_http_status": 200, "error": 401})
+
+        self.assertEqual(state, "Token失效")
+        self.assertIn("认证失败", reason)
+
 
 if __name__ == "__main__":
     unittest.main()
