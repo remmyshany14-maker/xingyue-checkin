@@ -200,14 +200,22 @@ def parse_state(res):
         return "已签到", None
 
     # Token失效 / 身份验证失败
-    if res.get("error") == "Unauthorized":
-        return "Token失效", "请重新获取Token"
+    # 星月接口可能在 HTTP 200 的 JSON 响应中返回业务错误码 401。
+    # 不能只判断字符串 "Unauthorized"，否则 401 会被误报为普通异常。
+    error = res.get("error")
+    code = res.get("code")
+    http_status = res.get("_http_status", res.get("http_status"))
+    status = str(res.get("status", ""))
+
+    if error == 5150 or str(error) == "5150":
+        return "已签到", None
+
+    auth_errors = (401, 403, "401", "403", "Unauthorized", "unauthorized")
+    if error in auth_errors or code in auth_errors or http_status in (401, 403):
+        return "Token失效", "认证失败（401/403），请重新获取Token并更新 GitHub Secret"
 
     if "error" in res:
         return "异常", res["error"]
-
-    code = res.get("code")
-    status = str(res.get("status", ""))
 
     if code == 5150 or "已签到" in status:
         return "已签到", None
