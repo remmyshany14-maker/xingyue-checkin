@@ -425,11 +425,12 @@ def refresh_target_account(account_index, tokens):
             serialized_tokens,
             GH_TOKEN,
         )
-    except SecretUpdateError:
-        # 该次运行可继续使用已验证的新 Token；GitHub 中的旧 Secret 保持不变。
+    except SecretUpdateError as exc:
+        # 保留安全的 HTTP 状态码/错误说明，且明确标记 Secret 未更新。
+        # 不打印 Token、登录凭据或 GitHub API 响应正文。
         return new_token, verify_res, (
-            "新 Token 已验证有效，但 GitHub Secret 更新失败；"
-            "本次运行继续使用新 Token，下次运行仍会尝试续期"
+            "GitHub Secret 更新失败；旧 Secret 保持不变。"
+            + str(exc)
         )
 
     print(f"[TOKEN] account_index={account_index} refreshed and verified; GitHub Secret updated")
