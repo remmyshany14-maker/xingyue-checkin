@@ -30,6 +30,6 @@ jobs:
           AUTO_LOGIN_EMAIL: ${{ secrets.AUTO_LOGIN_EMAIL }}
           AUTO_LOGIN_PASSWORD: ${{ secrets.AUTO_LOGIN_PASSWORD }}
           AUTO_LOGIN_TOKEN_INDEX: "2"
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python refresh_account_2.py
