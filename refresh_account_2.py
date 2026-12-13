@@ -17,6 +17,13 @@ def main():
         print("[REFRESH] failed; GitHub Secret was not confirmed updated.")
         raise SystemExit(1)
 
+    # A verified login Token is not enough: the persistent Secret update must
+    # also have succeeded before this one-off workflow can report success.
+    if note != "Token 已验证并更新 GitHub Secret":
+        print("[REFRESH] Token verification passed, but GitHub Secret update failed.")
+        print(f"[REFRESH] safe_reason={note}")
+        raise SystemExit(1)
+
     state, _ = checkin.parse_state(verified_response)
     if state != "已签到":
         print("[REFRESH] verification did not confirm success.")
