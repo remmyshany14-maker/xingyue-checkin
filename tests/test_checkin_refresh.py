@@ -24,7 +24,7 @@ class TargetedRefreshTests(unittest.TestCase):
 
         self.assertEqual(new_token, "new-second-token")
         self.assertEqual(verified, {"code": 0})
-        self.assertIn("updated GitHub Secret", note)
+        self.assertIn("更新 GitHub Secret", note)
         login.assert_called_once_with("account2@example.com", "dummy-password")
         checkin_call.assert_called_once_with("new-second-token")
         update_secret.assert_called_once_with(
