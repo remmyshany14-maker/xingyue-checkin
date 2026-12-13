@@ -255,7 +255,9 @@ def retry_checkin(token, max_retry=3):
         # HTTP 已成功且服务端返回业务错误时，保留原响应并停止重复请求。
         # 网络异常仍可按原策略重试。
         if isinstance(res, dict) and "_http_status" in res and "error" in res:
-            return res, "异常", reason
+            # 保留 parse_state 的业务分类（尤其是 Token失效），
+            # HTTP 成功的业务错误停止重试，但不能把认证失败降级成“异常”。
+            return res, state, reason
 
         if i < max_retry - 1:
             time.sleep(2 + i)
