@@ -120,6 +120,24 @@ def log_response_summary(res):
         else:
             summary[key] = f"<{type(value).__name__}>"
 
+    # 新版接口可能把业务字段包在 data 对象中；只输出字段名和白名单状态值。
+    nested = res.get("data")
+    if isinstance(nested, dict):
+        summary["data_type"] = "object"
+        summary["data_keys"] = sorted(str(k)[:40] for k in nested.keys())
+        for key in ("code", "status", "error", "message", "msg"):
+            if key not in nested:
+                continue
+            value = nested[key]
+            if value is None or isinstance(value, (int, float, bool)):
+                summary[f"data.{key}"] = value
+            elif isinstance(value, str):
+                summary[f"data.{key}"] = value[:80]
+            else:
+                summary[f"data.{key}"] = f"<{type(value).__name__}>"
+    elif "data" in res:
+        summary["data_type"] = type(nested).__name__
+
     print("[RESPONSE SUMMARY]", summary)
 
 # ======================
@@ -203,36 +221,39 @@ def parse_state(res):
     if not isinstance(res, dict):
         return "异常", "响应异常"
 
-    # 已签到：历史运行中业务码 5150 对应“今日已签到”。
-    # 新版接口可能将该业务码放在 error 字段，而非 code 字段。
-    if res.get("error") == 5150 or str(res.get("error", "")) == "5150":
-        return "已签到", None
+    # API 响应有时把业务字段放在 data 对象中。
+    # 只解包 JSON 对象；不猜测或解密未知字符串，也不把未知结构判为成功。
+    payload = res.get("data")
+    if not isinstance(payload, dict):
+        payload = res
 
-    # Token失效 / 身份验证失败
-    # 星月接口可能在 HTTP 200 的 JSON 响应中返回业务错误码 401。
-    # 不能只判断字符串 "Unauthorized"，否则 401 会被误报为普通异常。
-    error = res.get("error")
-    code = res.get("code")
+    error = payload.get("error")
+    code = payload.get("code")
+    status = str(payload.get("status", ""))
     http_status = res.get("_http_status", res.get("http_status"))
-    status = str(res.get("status", ""))
 
-    if error == 5150 or str(error) == "5150":
+    # 5150 是历史运行中确认过的“今日已签到”业务码。
+    if error == 5150 or str(error) == "5150" or code == 5150 or str(code) == "5150":
         return "已签到", None
 
     auth_errors = (401, 403, "401", "403", "Unauthorized", "unauthorized")
-    if str(error) in auth_errors or str(code) in auth_errors or http_status in (401, 403):
+    if (
+        str(error) in auth_errors
+        or str(code) in auth_errors
+        or http_status in (401, 403)
+    ):
         return "Token失效", "认证失败（401/403），请重新获取Token并更新 GitHub Secret"
 
-    if "error" in res:
-        return "异常", res["error"]
+    if error is not None:
+        # 不回显可能包含用户资料的复杂对象。
+        if isinstance(error, (str, int, float, bool)):
+            return "异常", str(error)[:120]
+        return "异常", "服务端返回业务错误"
 
-    if code == 5150 or "已签到" in status:
+    if code == 0 or "已签到" in status:
         return "已签到", None
 
-    if code == 0:
-        return "已签到", None
-
-    return "异常", status
+    return "异常", status or "响应中未找到可识别的签到状态字段"
 
 # ======================
 # retry层（自愈核心）
