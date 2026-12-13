@@ -78,6 +78,42 @@ class TargetedRefreshTests(unittest.TestCase):
         self.assertEqual(state, "Token失效")
         self.assertIn("认证失败", reason)
 
+    def test_parse_state_recognizes_nested_already_checked_in_code(self):
+        state, reason = checkin.parse_state({
+            "_http_status": 200,
+            "data": {"error": 5150},
+        })
+
+        self.assertEqual(state, "已签到")
+        self.assertIsNone(reason)
+
+    def test_parse_state_recognizes_nested_success_code(self):
+        state, reason = checkin.parse_state({
+            "_http_status": 200,
+            "data": {"code": 0},
+        })
+
+        self.assertEqual(state, "已签到")
+        self.assertIsNone(reason)
+
+    def test_parse_state_recognizes_nested_auth_error(self):
+        state, reason = checkin.parse_state({
+            "_http_status": 200,
+            "data": {"error": 401},
+        })
+
+        self.assertEqual(state, "Token失效")
+        self.assertIn("认证失败", reason)
+
+    def test_parse_state_fails_closed_for_unknown_nested_data(self):
+        state, reason = checkin.parse_state({
+            "_http_status": 200,
+            "data": {"profile": {"nickname": "private"}},
+        })
+
+        self.assertEqual(state, "异常")
+        self.assertIn("未找到", reason)
+
 
 if __name__ == "__main__":
     unittest.main()
