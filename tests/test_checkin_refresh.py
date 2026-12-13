@@ -35,6 +35,22 @@ class TargetedRefreshTests(unittest.TestCase):
         )
         self.assertEqual(tokens, ["first-token-unchanged", "old-second-token"])
 
+    @patch("checkin.update_repository_secret", side_effect=checkin.SecretUpdateError("写入 GitHub Secret 失败（HTTP 403）。"))
+    @patch("checkin.checkin", return_value={"error": 5150, "_http_status": 200})
+    @patch("checkin.xingyue_login", return_value="new-second-token")
+    def test_secret_update_failure_is_reported_after_successful_verification(
+        self, login, checkin_call, update_secret
+    ):
+        new_token, verified, note = checkin.refresh_target_account(
+            2, ["first-token-unchanged", "old-second-token"]
+        )
+
+        self.assertEqual(new_token, "new-second-token")
+        self.assertEqual(verified, {"error": 5150, "_http_status": 200})
+        self.assertIn("GitHub Secret 更新失败", note)
+        self.assertIn("HTTP 403", note)
+        update_secret.assert_called_once()
+
     @patch("checkin.update_repository_secret")
     @patch("checkin.checkin", return_value={"error": 401, "_http_status": 200})
     @patch("checkin.xingyue_login", return_value="unverified-token")
