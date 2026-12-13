@@ -1,6 +1,4 @@
 """Run one isolated refresh test for account 2; never check account 1 in."""
-import sys
-
 import checkin
 
 
@@ -17,8 +15,6 @@ def main():
     if not new_token or not verified_response:
         # Do not print credentials, tokens, or raw server response bodies.
         print("[REFRESH] failed; GitHub Secret was not confirmed updated.")
-        if note:
-            print(f"[REFRESH] reason: {note[:180]}")
         raise SystemExit(1)
 
     state, _ = checkin.parse_state(verified_response)
