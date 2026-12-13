@@ -6,6 +6,8 @@ import requests
 import smtplib
 import json
 import base64
+from auth import login as xingyue_login, XingyueAuthError, CaptchaRequiredError
+from update_github_secret import update_repository_secret, SecretUpdateError
 from datetime import datetime
 from email.mime.text import MIMEText
 from email.header import Header
@@ -26,6 +28,13 @@ TOKENS = [
 EMAIL_USER = os.getenv("EMAIL_USER")
 EMAIL_PASS = os.getenv("EMAIL_PASS")
 EMAIL_TO = os.getenv("EMAIL_TO")
+
+# 仅对用户指定的账号位置启用自动登录；默认第 2 个账号。
+AUTO_LOGIN_TOKEN_INDEX = int(os.getenv("AUTO_LOGIN_TOKEN_INDEX", "2"))
+AUTO_LOGIN_EMAIL = os.getenv("AUTO_LOGIN_EMAIL", "")
+AUTO_LOGIN_PASSWORD = os.getenv("AUTO_LOGIN_PASSWORD", "")
+GH_TOKEN = os.getenv("GH_TOKEN", "")
+GITHUB_REPOSITORY = os.getenv("GITHUB_REPOSITORY", "")
 
 # ======================
 # TOKEN解析（昵称优先）
@@ -348,6 +357,63 @@ def build_email(results, token_warnings=None):
     return html
 
 # ======================
+# 指定账号自动续期
+# ======================
+
+def refresh_target_account(account_index, tokens):
+    """只刷新指定位置的账号；先验证新 Token，再更新 GitHub Secret。"""
+    if account_index != AUTO_LOGIN_TOKEN_INDEX:
+        return None, None, "该账号未启用自动续期"
+
+    if not AUTO_LOGIN_EMAIL or not AUTO_LOGIN_PASSWORD:
+        return None, None, "缺少 AUTO_LOGIN_EMAIL / AUTO_LOGIN_PASSWORD，未尝试自动登录"
+
+    if not GH_TOKEN or not GITHUB_REPOSITORY:
+        return None, None, "缺少 GitHub Secret 更新权限配置，未尝试自动登录"
+
+    if len(tokens) != 2 or account_index < 1 or account_index > len(tokens):
+        return None, None, "Token 列表数量与配置不匹配；为防止替换错账号，已停止续期"
+
+    try:
+        new_token = xingyue_login(AUTO_LOGIN_EMAIL, AUTO_LOGIN_PASSWORD)
+    except CaptchaRequiredError:
+        return None, None, "星月要求验证码，自动续期已停止；请人工登录处理"
+    except XingyueAuthError as exc:
+        return None, None, str(exc)
+
+    # 必须先用新 Token 实际调用签到接口。只有明确得到“已签到”才视为有效。
+    verify_res = checkin(new_token)
+    verify_state, verify_reason = parse_state(verify_res)
+    log_response_summary(verify_res)
+    if verify_state != "已签到":
+        return None, None, (
+            "新登录 Token 未通过签到接口验证"
+            + (f"：{verify_reason}" if verify_reason else "")
+        )
+
+    updated_tokens = list(tokens)
+    updated_tokens[account_index - 1] = new_token
+    serialized_tokens = ",".join(updated_tokens)
+
+    try:
+        update_repository_secret(
+            GITHUB_REPOSITORY,
+            "SECRET_TOKENS",
+            serialized_tokens,
+            GH_TOKEN,
+        )
+    except SecretUpdateError:
+        # 该次运行可继续使用已验证的新 Token；GitHub 中的旧 Secret 保持不变。
+        return new_token, verify_res, (
+            "新 Token 已验证有效，但 GitHub Secret 更新失败；"
+            "本次运行继续使用新 Token，下次运行仍会尝试续期"
+        )
+
+    print(f"[TOKEN] account_index={account_index} refreshed and verified; GitHub Secret updated")
+    return new_token, verify_res, "Token 已验证并更新 GitHub Secret"
+
+
+# ======================
 # 主流程
 # ======================
 
@@ -380,8 +446,17 @@ def run():
 
         checked_today.add(info["uid"])
 
-        # retry签到
+        # retry签到；仅指定位置的 Token 失效时尝试自动续期。
         res, state, reason = retry_checkin(token)
+
+        if state == "Token失效" and account_index == AUTO_LOGIN_TOKEN_INDEX:
+            print(f"[TOKEN] account_index={account_index} expired; attempting controlled refresh")
+            new_token, verified_res, refresh_note = refresh_target_account(account_index, TOKENS)
+            if new_token and verified_res:
+                token = new_token
+                res = verified_res
+                state, reason = parse_state(res)
+            token_warnings.append(f"账号 {account_index}：{refresh_note}")
 
         log_response_summary(res)
         print("STATE:", state)
