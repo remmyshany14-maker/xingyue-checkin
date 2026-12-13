@@ -1,0 +1,68 @@
+import unittest
+from unittest.mock import patch
+
+import checkin
+
+
+class TargetedRefreshTests(unittest.TestCase):
+    def setUp(self):
+        checkin.AUTO_LOGIN_TOKEN_INDEX = 2
+        checkin.AUTO_LOGIN_EMAIL = "account2@example.com"
+        checkin.AUTO_LOGIN_PASSWORD = "dummy-password"
+        checkin.GH_TOKEN = "dummy-github-token"
+        checkin.GITHUB_REPOSITORY = "owner/repo"
+
+    @patch("checkin.update_repository_secret")
+    @patch("checkin.checkin", return_value={"code": 0})
+    @patch("checkin.xingyue_login", return_value="new-second-token")
+    def test_only_second_token_is_replaced_after_verification(
+        self, login, checkin_call, update_secret
+    ):
+        tokens = ["first-token-unchanged", "old-second-token"]
+
+        new_token, verified, note = checkin.refresh_target_account(2, tokens)
+
+        self.assertEqual(new_token, "new-second-token")
+        self.assertEqual(verified, {"code": 0})
+        self.assertIn("updated GitHub Secret", note)
+        login.assert_called_once_with("account2@example.com", "dummy-password")
+        checkin_call.assert_called_once_with("new-second-token")
+        update_secret.assert_called_once_with(
+            "owner/repo",
+            "SECRET_TOKENS",
+            "first-token-unchanged,new-second-token",
+            "dummy-github-token",
+        )
+        self.assertEqual(tokens, ["first-token-unchanged", "old-second-token"])
+
+    @patch("checkin.update_repository_secret")
+    @patch("checkin.checkin", return_value={"error": 401, "_http_status": 200})
+    @patch("checkin.xingyue_login", return_value="unverified-token")
+    def test_unverified_token_never_updates_secret(
+        self, login, checkin_call, update_secret
+    ):
+        result = checkin.refresh_target_account(
+            2, ["first-token", "old-second-token"]
+        )
+        self.assertIsNone(result[0])
+        update_secret.assert_not_called()
+
+    @patch("checkin.xingyue_login")
+    def test_wrong_account_index_never_attempts_login(self, login):
+        result = checkin.refresh_target_account(
+            1, ["first-token", "second-token"]
+        )
+        self.assertIsNone(result[0])
+        login.assert_not_called()
+
+    @patch("checkin.xingyue_login")
+    def test_unexpected_token_count_fails_closed(self, login):
+        result = checkin.refresh_target_account(
+            2, ["only-one-token"]
+        )
+        self.assertIsNone(result[0])
+        login.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
