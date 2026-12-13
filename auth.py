@@ -15,10 +15,19 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
 
-BASE_URL = os.getenv(
+API_BASE = os.getenv(
     "XINGYUE_API_BASE",
     "https://c.xingyuexiezuo.com/api/v1",
 ).rstrip("/")
+API_ROOT = (
+    API_BASE[:-len("/api/v1")]
+    if API_BASE.endswith("/api/v1")
+    else API_BASE
+)
+LOGIN_URL = os.getenv(
+    "XINGYUE_LOGIN_URL",
+    f"{API_ROOT}/api/user/login",
+)
 
 # 与当前网站前端公开的请求加密配置一致。
 _AES_KEY = b"chloefuckityoall"
@@ -186,7 +195,7 @@ def login(email: str, password: str) -> str:
 
     try:
         response = requests.post(
-            f"{BASE_URL}/user/login",
+            LOGIN_URL,
             headers=headers,
             json={"data": encrypt_payload(payload)},
             timeout=(10, 25),
