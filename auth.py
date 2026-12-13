@@ -206,7 +206,7 @@ def login(email: str, password: str) -> str:
 
     token = token.strip()
     # 仅做基本格式校验，不假设 Token 是 JWT。
-    if len(token) > 4096 or re.search(r"\\s", token):
+    if len(token) > 4096 or re.search(r"\s", token):
         raise XingyueAuthError("登录响应中的 Token 格式异常。")
 
     return token
