@@ -84,10 +84,15 @@ def _safe_error_text(value: Any) -> str:
         return value[:500]
     if isinstance(value, dict):
         parts = []
-        for key in ("code", "message", "msg", "reason", "type", "name"):
-            item = value.get(key)
-            if isinstance(item, (str, int)):
-                parts.append(str(item))
+        for key, item in value.items():
+            if key.lower() in {
+                "code", "message", "msg", "reason", "type", "name",
+                "error", "detail", "description",
+            }:
+                if isinstance(item, (str, int)):
+                    parts.append(str(item))
+                elif isinstance(item, dict):
+                    parts.append(_safe_error_text(item))
         return " ".join(parts)[:500]
     return ""
 
@@ -140,7 +145,10 @@ def _decode_api_body(body: Any, http_status: int) -> Dict[str, Any]:
     if not isinstance(body, dict):
         raise XingyueAuthError("星月返回了非 JSON 对象响应。")
 
-    if "error" in body or "code" in body and "data" not in body:
+    # 前端响应解包器 ei() 明确拒绝顶层 code 字段。
+    if "error" in body:
+        _raise_api_error(body, http_status)
+    if "code" in body:
         _raise_api_error(body, http_status)
 
     if "data" not in body:
