@@ -54,7 +54,8 @@ class AuthLoginTests(unittest.TestCase):
 
         self.assertEqual(token, "dummy-token")
         args, kwargs = post.call_args
-        self.assertTrue(args[0].endswith("/user/login"))
+        self.assertEqual(args[0], auth.LOGIN_URL)
+        self.assertTrue(args[0].endswith("/api/user/login"))
         sent = auth.decrypt_response(kwargs["json"]["data"])
         self.assertEqual(
             sent,
